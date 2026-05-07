@@ -1,0 +1,877 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>VectorDB — HNSW + Smart Chunking + RAG</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #07070f; --card: #0c0c18; --border: #151528;
+  --cs: #00d9ff; --math: #b388ff; --food: #ffb74d; --sports: #69f0ae;
+  --accent: #6c63ff; --text: #cdd6f4; --muted: #4a4a6a;
+  --red: #f38ba8; --green: #a6e3a1; --yellow: #f9e2af;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: 'Fira Code','Courier New',monospace; height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+
+/* HEADER */
+header { background: var(--card); border-bottom: 1px solid var(--border); padding: 10px 20px; display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+header h1 { font-size: 17px; font-weight: 600; letter-spacing: 4px; background: linear-gradient(90deg,var(--cs),var(--accent),var(--math)); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+.badge { font-size: 10px; padding: 2px 8px; border-radius: 10px; letter-spacing: 1px; border: 1px solid var(--border); color: var(--muted); }
+.badge.hl  { border-color: var(--accent); color: var(--accent); background: rgba(108,99,255,.12); }
+.badge.ok  { border-color: var(--green);  color: var(--green);  background: rgba(166,227,161,.10); }
+.badge.err { border-color: var(--red);    color: var(--red);    background: rgba(243,139,168,.10); }
+#statsLabel { margin-left: auto; font-size: 11px; color: var(--muted); }
+
+/* LAYOUT */
+.layout { display: flex; flex: 1; overflow: hidden; }
+.left-panel { width: 260px; flex-shrink: 0; background: var(--card); border-right: 1px solid var(--border); overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 18px; }
+.center-panel { flex: 1; position: relative; overflow: hidden; }
+#scatter { display: block; width: 100%; height: 100%; }
+.right-panel { width: 380px; flex-shrink: 0; background: var(--card); border-left: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
+
+/* TABS */
+.tabs { display: flex; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.tab { flex: 1; padding: 10px 4px; text-align: center; font-size: 9px; letter-spacing: 1px; cursor: pointer; color: var(--muted); border-bottom: 2px solid transparent; transition: all .2s; }
+.tab.on { color: var(--accent); border-bottom-color: var(--accent); }
+.tab-content { display: none; flex: 1; overflow-y: auto; padding: 16px; flex-direction: column; gap: 14px; }
+.tab-content.on { display: flex; }
+
+/* COMMON */
+.sec { font-size: 10px; letter-spacing: 2px; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+input[type=text], select, textarea { width: 100%; background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 9px 11px; border-radius: 6px; font-family: inherit; font-size: 12px; outline: none; transition: border-color .2s; }
+input[type=text]:focus, select:focus, textarea:focus { border-color: var(--accent); }
+textarea { resize: vertical; min-height: 100px; line-height: 1.5; }
+select option { background: var(--card); }
+input[type=range] { width: 100%; accent-color: var(--accent); background: transparent; border: none; padding: 0; }
+button { width: 100%; padding: 9px 14px; border: none; border-radius: 6px; cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 500; letter-spacing: .5px; transition: all .2s; }
+.btn-p { background: linear-gradient(135deg,var(--accent),#4f46e5); color: #fff; box-shadow: 0 0 18px rgba(108,99,255,.3); }
+.btn-p:hover { box-shadow: 0 0 28px rgba(108,99,255,.55); transform: translateY(-1px); }
+.btn-p:disabled { opacity:.5; transform:none; cursor:wait; }
+.btn-s { background: var(--border); color: var(--text); }
+.btn-s:hover { background: #1c1c35; }
+.btn-s:disabled { opacity:.5; cursor:wait; }
+.btn-g { background: rgba(166,227,161,.12); color: var(--green); border: 1px solid rgba(166,227,161,.3); }
+.btn-g:hover { background: rgba(166,227,161,.22); }
+.btn-g:disabled { opacity:.5; cursor:wait; }
+.algo-row { display: flex; gap: 5px; }
+.algo-btn { flex: 1; padding: 7px 4px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); font-size: 10px; cursor: pointer; text-align: center; transition: all .2s; letter-spacing: .5px; font-family: inherit; }
+.algo-btn.on { border-color: var(--accent); color: var(--accent); background: rgba(108,99,255,.12); }
+.legend { display: flex; flex-direction: column; gap: 5px; }
+.leg-row { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+.dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+
+/* RESULTS */
+.results { display: flex; flex-direction: column; gap: 7px; }
+.rcard { background: var(--bg); border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; animation: fadeUp .25s ease; }
+@keyframes fadeUp { from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)} }
+.rcard:hover { border-color: #252545; }
+.rrank { font-size: 9px; color: var(--muted); letter-spacing: 1px; margin-bottom: 3px; }
+.rmeta { font-size: 12px; line-height: 1.4; margin-bottom: 6px; }
+.rfoot { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.rcat { font-size: 9px; padding: 2px 7px; border-radius: 8px; letter-spacing: .5px; }
+.rdist { font-size: 10px; color: var(--muted); flex: 1; text-align: right; }
+.del { background: rgba(243,139,168,.12); color: var(--red); border: 1px solid rgba(243,139,168,.25); border-radius: 4px; cursor: pointer; font-size: 10px; padding: 2px 7px; font-family: inherit; transition: background .2s; width: auto; }
+.del:hover { background: rgba(243,139,168,.25); }
+
+/* LATENCY / BENCH */
+.lat-big { font-size: 32px; font-weight: 600; color: var(--cs); text-shadow: 0 0 20px rgba(0,217,255,.4); }
+.lat-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.bench { display: flex; flex-direction: column; gap: 9px; }
+.brow { display: flex; flex-direction: column; gap: 3px; }
+.blabel { display: flex; justify-content: space-between; font-size: 10px; }
+.btrack { height: 7px; background: var(--bg); border-radius: 4px; overflow: hidden; }
+.bfill { height: 100%; border-radius: 4px; transition: width .5s ease; }
+.layers { display: flex; flex-direction: column; gap: 5px; }
+.lrow { display: flex; align-items: center; gap: 7px; font-size: 10px; }
+.lnum { width: 18px; text-align: right; color: var(--accent); }
+.ltrack { flex: 1; height: 5px; background: var(--bg); border-radius: 3px; overflow: hidden; }
+.lfill { height: 100%; background: var(--accent); border-radius: 3px; opacity: .7; transition: width .4s; }
+.lcount { width: 80px; text-align: right; color: var(--muted); }
+#vecCvs { display: block; width: 100%; background: var(--bg); border-radius: 5px; }
+
+/* DOCS */
+.doc-list { display: flex; flex-direction: column; gap: 7px; }
+.dcard { background: var(--bg); border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; animation: fadeUp .25s ease; }
+.dcard-title { font-size: 12px; font-weight: 500; margin-bottom: 4px; color: var(--green); }
+.dcard-preview { font-size: 10px; color: var(--muted); line-height: 1.5; margin-bottom: 6px; }
+.dcard-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dcard-words { font-size: 9px; color: var(--muted); }
+.strategy-badge { font-size: 9px; padding: 1px 6px; border-radius: 8px; letter-spacing: .5px; }
+.sb-sentence  { background: rgba(108,99,255,.15); color: var(--accent); border: 1px solid rgba(108,99,255,.3); }
+.sb-paragraph { background: rgba(166,227,161,.12); color: var(--green); border: 1px solid rgba(166,227,161,.3); }
+.sb-word      { background: rgba(249,226,175,.12); color: var(--yellow); border: 1px solid rgba(249,226,175,.3); }
+
+/* CHUNKING OPTIONS */
+.chunk-opts { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.chunk-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--muted); }
+.chunk-row label { font-size: 10px; letter-spacing: 1px; color: var(--muted); flex-shrink: 0; }
+.chunk-row .val { color: var(--text); min-width: 28px; text-align: right; font-size: 11px; }
+.strat-row { display: flex; gap: 5px; }
+.strat-btn { flex: 1; padding: 6px 4px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); font-size: 9px; cursor: pointer; text-align: center; transition: all .2s; letter-spacing: .5px; font-family: inherit; }
+.strat-btn.on { border-color: var(--accent); color: var(--accent); background: rgba(108,99,255,.12); }
+.strat-info { font-size: 10px; color: var(--muted); line-height: 1.5; padding: 8px 10px; background: rgba(108,99,255,.05); border-radius: 6px; border-left: 2px solid var(--accent); }
+.chunk-preview { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px; font-size: 10px; line-height: 1.6; color: var(--muted); max-height: 120px; overflow-y: auto; }
+.chunk-preview .cp-chunk { color: var(--text); margin-bottom: 4px; padding: 4px 6px; border-radius: 4px; border-left: 2px solid var(--accent); }
+.chunk-preview .cp-overlap { color: var(--math); opacity: .7; font-style: italic; }
+
+/* CHAT */
+.chat-history { display: flex; flex-direction: column; gap: 12px; }
+.chat-q { background: rgba(108,99,255,.12); border: 1px solid rgba(108,99,255,.25); border-radius: 7px; padding: 10px 12px; font-size: 12px; line-height: 1.5; }
+.chat-a { background: var(--bg); border: 1px solid var(--border); border-radius: 7px; padding: 12px; }
+.chat-a-label { font-size: 9px; letter-spacing: 2px; color: var(--green); margin-bottom: 6px; }
+.chat-a-text { font-size: 12px; line-height: 1.7; white-space: pre-wrap; }
+.chat-ctx { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 8px; }
+.chat-ctx-label { font-size: 9px; letter-spacing: 1px; color: var(--muted); margin-bottom: 6px; }
+.ctx-chip { display: inline-block; font-size: 9px; padding: 2px 7px; border-radius: 10px; margin: 2px; background: rgba(108,99,255,.1); border: 1px solid rgba(108,99,255,.2); color: var(--accent); cursor: pointer; }
+.ctx-chip:hover { background: rgba(108,99,255,.2); }
+.ctx-expand { font-size: 10px; color: var(--muted); line-height: 1.5; margin-top: 6px; background: rgba(255,255,255,.03); padding: 8px; border-radius: 5px; display: none; }
+.ctx-expand.show { display: block; }
+.ollama-status { background: var(--bg); border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; font-size: 11px; line-height: 1.6; }
+.ollama-status.ok  { border-color: rgba(166,227,161,.3); }
+.ollama-status.err { border-color: rgba(243,139,168,.3); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>VECTORDB</h1>
+  <span class="badge hl">HNSW</span>
+  <span class="badge hl">KD-TREE</span>
+  <span class="badge hl">SMART CHUNK</span>
+  <span class="badge hl">RAG</span>
+  <span id="ollamaBadge" class="badge">OLLAMA ···</span>
+  <span id="statsLabel">loading…</span>
+</header>
+
+<div class="layout">
+
+  <!-- LEFT PANEL: search controls + legend -->
+  <div class="left-panel">
+    <div>
+      <div class="sec">Search demo vectors</div>
+      <input type="text" id="queryInput" placeholder="binary tree, sushi, calculus…" style="margin-bottom:8px">
+      <div class="sec" style="margin-top:8px">Algorithm</div>
+      <div class="algo-row" style="margin-bottom:8px">
+        <button class="algo-btn on" data-algo="hnsw">HNSW</button>
+        <button class="algo-btn" data-algo="kdtree">KD-Tree</button>
+        <button class="algo-btn" data-algo="bruteforce">Brute</button>
+      </div>
+      <div class="sec">Distance metric</div>
+      <select id="metricSel" style="margin-bottom:8px">
+        <option value="cosine">Cosine similarity</option>
+        <option value="euclidean">Euclidean distance</option>
+        <option value="manhattan">Manhattan distance</option>
+      </select>
+      <button class="btn-p" id="searchBtn" onclick="doSearch()">⚡ SEARCH</button>
+      <button class="btn-s" style="margin-top:6px" onclick="doBench()">▶ COMPARE ALL ALGOS</button>
+    </div>
+
+    <div>
+      <div class="sec">Semantic clusters</div>
+      <div class="legend">
+        <div class="leg-row"><div class="dot" style="background:var(--cs)"></div> Computer Science</div>
+        <div class="leg-row"><div class="dot" style="background:var(--math)"></div> Mathematics</div>
+        <div class="leg-row"><div class="dot" style="background:var(--food)"></div> Food & Cuisine</div>
+        <div class="leg-row"><div class="dot" style="background:var(--sports)"></div> Sports & Games</div>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec">Vector visualiser</div>
+      <canvas id="vecCvs" height="60"></canvas>
+    </div>
+
+    <div>
+      <div class="sec">HNSW layers</div>
+      <div class="layers" id="layerViz"></div>
+    </div>
+  </div>
+
+  <!-- CENTER: scatter plot -->
+  <div class="center-panel">
+    <canvas id="scatter"></canvas>
+  </div>
+
+  <!-- RIGHT PANEL: tabs -->
+  <div class="right-panel">
+    <div class="tabs">
+      <div class="tab on"  data-tab="search"  onclick="switchTab('search')">SEARCH</div>
+      <div class="tab"     data-tab="docs"    onclick="switchTab('docs')">DOCUMENTS</div>
+      <div class="tab"     data-tab="ask"     onclick="switchTab('ask')">ASK AI</div>
+      <div class="tab"     data-tab="info"    onclick="switchTab('info')">INFO</div>
+    </div>
+
+    <!-- TAB: SEARCH -->
+    <div class="tab-content on" id="tab-search">
+      <div>
+        <div class="sec">Latency</div>
+        <div class="lat-big" id="latVal">—</div>
+        <div class="lat-sub" id="latSub">run a search</div>
+      </div>
+      <div id="benchBox" style="display:none">
+        <div class="sec">Algorithm benchmark</div>
+        <div class="bench" id="benchRows"></div>
+      </div>
+      <div>
+        <div class="sec">Results</div>
+        <div class="results" id="resultsBox"></div>
+      </div>
+    </div>
+
+    <!-- TAB: DOCUMENTS -->
+    <div class="tab-content" id="tab-docs">
+      <div>
+        <div class="sec">Add document</div>
+        <input type="text" id="docTitle" placeholder="Title / source name" style="margin-bottom:6px">
+        <textarea id="docText" placeholder="Paste any text — lecture notes, articles, documentation…" style="min-height:80px;margin-bottom:10px"></textarea>
+
+        <!-- CHUNKING STRATEGY SELECTOR (new) -->
+        <div class="chunk-opts">
+          <div class="sec" style="margin-bottom:2px">Chunking strategy</div>
+
+          <div class="strat-row" id="stratRow">
+            <button class="strat-btn on" data-strat="sentence" onclick="setStrategy('sentence')">Sentence</button>
+            <button class="strat-btn"    data-strat="paragraph" onclick="setStrategy('paragraph')">Paragraph</button>
+            <button class="strat-btn"    data-strat="word" onclick="setStrategy('word')">Word (naive)</button>
+          </div>
+
+          <div class="strat-info" id="stratInfo">
+            Splits on sentence boundaries (. ! ?) and respects paragraph breaks. Adds overlap between chunks so no idea is cut mid-thought. Best for most documents.
+          </div>
+
+          <div class="chunk-row">
+            <label>MAX WORDS / CHUNK</label>
+            <input type="range" id="maxWordsSlider" min="50" max="500" value="250" step="10"
+                   oninput="document.getElementById('maxWordsVal').textContent=this.value; previewChunks()">
+            <span class="val" id="maxWordsVal">250</span>
+          </div>
+
+          <div class="chunk-row" id="overlapRow">
+            <label>OVERLAP SENTENCES</label>
+            <input type="range" id="overlapSlider" min="0" max="5" value="2"
+                   oninput="document.getElementById('overlapVal').textContent=this.value; previewChunks()">
+            <span class="val" id="overlapVal">2</span>
+          </div>
+
+          <div style="font-size:10px;color:var(--muted);margin-top:2px">
+            Live chunk preview (first 3 chunks):
+          </div>
+          <div class="chunk-preview" id="chunkPreview">
+            <span style="color:var(--muted);font-style:italic">paste text above to preview chunks…</span>
+          </div>
+        </div>
+
+        <button class="btn-p" style="margin-top:8px" onclick="embedDoc()" id="embedBtn">⚡ EMBED &amp; INSERT</button>
+        <div id="embedStatus" style="font-size:10px;color:var(--muted);margin-top:6px;line-height:1.5"></div>
+      </div>
+
+      <div>
+        <div class="sec">Indexed chunks <span id="chunkCount" style="color:var(--accent)"></span></div>
+        <div class="doc-list" id="docList"></div>
+      </div>
+    </div>
+
+    <!-- TAB: ASK AI -->
+    <div class="tab-content" id="tab-ask">
+      <div>
+        <div class="sec">Question</div>
+        <textarea id="askInput" placeholder="Ask anything about your documents…" style="min-height:70px;margin-bottom:8px"></textarea>
+        <div class="chunk-row" style="margin-bottom:8px">
+          <label style="font-size:10px;color:var(--muted)">RETRIEVE K CHUNKS</label>
+          <input type="range" id="kSlider" min="1" max="8" value="3"
+                 oninput="document.getElementById('kVal').textContent=this.value">
+          <span class="val" id="kVal">3</span>
+        </div>
+        <button class="btn-g" onclick="askAI()" id="askBtn">🤖 ASK AI</button>
+      </div>
+      <div>
+        <div class="sec">Conversation</div>
+        <div class="chat-history" id="chatHistory"></div>
+      </div>
+    </div>
+
+    <!-- TAB: INFO -->
+    <div class="tab-content" id="tab-info">
+      <div class="ollama-status" id="ollamaStatus">
+        <div style="color:var(--muted);font-size:10px;letter-spacing:1px;margin-bottom:6px">OLLAMA STATUS</div>
+        Checking…
+      </div>
+      <div>
+        <div class="sec">Chunking strategies explained</div>
+        <div style="font-size:11px;line-height:1.8;color:var(--muted)">
+          <b style="color:var(--accent)">Sentence (recommended)</b><br>
+          Splits at ". ! ?" boundaries, respects paragraph breaks, and adds sentence-level overlap. No idea is ever cut mid-sentence. Best for most documents.<br><br>
+          <b style="color:var(--green)">Paragraph</b><br>
+          Uses blank lines as chunk boundaries. Entire paragraphs stay together. Best for well-structured documents with clear section breaks.<br><br>
+          <b style="color:var(--yellow)">Word (naive)</b><br>
+          Original word-count splitting with word-level overlap. Kept for comparison — shows why it produces worse retrieval results than the other two strategies.<br><br>
+          <b style="color:var(--text)">Overlap</b><br>
+          Overlap copies the last N sentences of chunk K into the start of chunk K+1. This ensures context at boundaries is never lost even if a paragraph continues across chunks.
+        </div>
+      </div>
+      <div>
+        <div class="sec">REST API</div>
+        <div style="font-size:10px;color:var(--muted);line-height:1.9">
+          GET  /search?v=…&k=5&metric=cosine&algo=hnsw<br>
+          POST /insert {metadata, category, embedding}<br>
+          GET  /benchmark?v=…<br>
+          GET  /hnsw-info<br>
+          GET  /stats<br>
+          ─────────────────────<br>
+          POST /doc/insert {title, text, strategy, maxWords, overlapSentences}<br>
+          GET  /doc/list<br>
+          DEL  /doc/delete/:id<br>
+          POST /doc/ask {question, k}<br>
+          GET  /status
+        </div>
+      </div>
+    </div>
+  </div><!-- right-panel -->
+</div><!-- layout -->
+
+<script>
+// ── STATE ────────────────────────────────────────────────────────────
+let selectedAlgo   = 'hnsw';
+let selectedMetric = 'cosine';
+let selectedStrat  = 'sentence';
+let allItems       = [];
+let pca2D          = [];
+let lastQuery2D    = null;
+
+const STRAT_INFO = {
+  sentence:  'Splits on sentence boundaries (. ! ?) and respects paragraph breaks. Adds overlap between chunks so no idea is cut mid-thought. Best for most documents.',
+  paragraph: 'Uses blank lines as the primary boundary — entire paragraphs stay together. Best for structured docs with clear sections (markdown, reports, textbooks).',
+  word:      'Original naive word-count window with word-level overlap. Kept for comparison — useful to see how sentence-aware splitting improves retrieval quality.'
+};
+
+// ── TAB SWITCHING ─────────────────────────────────────────────────────
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === name));
+  document.querySelectorAll('.tab-content').forEach(c => c.classList.toggle('on', c.id === 'tab-' + name));
+  if (name === 'docs')  loadDocs();
+  if (name === 'info')  loadStatus();
+}
+
+// ── CHUNKING STRATEGY UI ──────────────────────────────────────────────
+function setStrategy(strat) {
+  selectedStrat = strat;
+  document.querySelectorAll('.strat-btn').forEach(b => b.classList.toggle('on', b.dataset.strat === strat));
+  document.getElementById('stratInfo').textContent = STRAT_INFO[strat];
+  // hide overlap slider for word strategy (it uses word-level overlap internally)
+  document.getElementById('overlapRow').style.display = strat === 'word' ? 'none' : 'flex';
+  previewChunks();
+}
+
+// Client-side chunk preview (mirrors server logic so user sees what they'll get)
+function previewChunks() {
+  const text    = document.getElementById('docText').value.trim();
+  const maxW    = parseInt(document.getElementById('maxWordsSlider').value);
+  const overlapS= parseInt(document.getElementById('overlapSlider').value);
+  const strat   = selectedStrat;
+  const box     = document.getElementById('chunkPreview');
+
+  if (!text) {
+    box.innerHTML = '<span style="color:var(--muted);font-style:italic">paste text above to preview chunks…</span>';
+    return;
+  }
+
+  const chunks = clientChunk(text, maxW, overlapS, strat);
+  if (chunks.length === 0) { box.innerHTML = '<span style="color:var(--muted)">no chunks produced</span>'; return; }
+
+  const show = chunks.slice(0, 3);
+  let html = '';
+  show.forEach((c, i) => {
+    const wc = c.split(/\s+/).filter(Boolean).length;
+    html += `<div class="cp-chunk">[chunk ${i+1}/${chunks.length}] <span style="color:var(--muted)">${wc} words</span><br>`;
+    html += escapeHtml(c.substring(0, 180)) + (c.length > 180 ? '…' : '') + '</div>';
+  });
+  if (chunks.length > 3) html += `<div style="color:var(--muted);font-style:italic">…and ${chunks.length - 3} more chunks</div>`;
+  box.innerHTML = html;
+}
+
+// Minimal client-side chunker (mirrors server logic for preview only)
+function clientChunk(text, maxWords, overlapSentences, strategy) {
+  if (strategy === 'word') {
+    const words = text.split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    if (words.length <= maxWords) return [text];
+    const overlapWords = overlapSentences * 12;
+    const step = Math.max(1, maxWords - overlapWords);
+    const chunks = [];
+    for (let i = 0; i < words.length; i += step) {
+      chunks.push(words.slice(i, i + maxWords).join(' '));
+      if (i + maxWords >= words.length) break;
+    }
+    return chunks;
+  }
+
+  // paragraph / sentence
+  const paras = text.split(/\n\n+/).map(p => p.replace(/\n/g, ' ').trim()).filter(Boolean);
+  let units = [];
+  if (strategy === 'paragraph') {
+    units = paras;
+  } else {
+    // sentence split
+    for (const para of paras) {
+      const sents = para.split(/(?<=[.!?])\s+/).filter(s => s.trim().length > 10);
+      units.push(...(sents.length ? sents : [para]));
+    }
+  }
+  if (!units.length) return [text];
+
+  const wc = s => s.split(/\s+/).filter(Boolean).length;
+  const chunks = [];
+  let i = 0;
+  while (i < units.length) {
+    let words = 0, j = i;
+    while (j < units.length) {
+      const sw = wc(units[j]);
+      if (j === i && sw > maxWords) { j++; break; }
+      if (words + sw > maxWords && j > i) break;
+      words += sw;
+      j++;
+    }
+    chunks.push(units.slice(i, j).join(' '));
+    i = Math.max(i + 1, j - overlapSentences);
+  }
+  return chunks.filter(Boolean);
+}
+
+function escapeHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// ── SEARCH (demo vectors) ─────────────────────────────────────────────
+document.querySelectorAll('.algo-btn').forEach(b => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.algo-btn').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+    selectedAlgo = b.dataset.algo;
+  });
+});
+
+document.getElementById('queryInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') doSearch();
+});
+document.getElementById('docText').addEventListener('input', previewChunks);
+
+async function doSearch() {
+  const q = document.getElementById('queryInput').value.trim();
+  if (!q) return;
+
+  // Encode query as demo 16D vector using character-based hashing
+  const emb = textTo16D(q);
+  selectedMetric = document.getElementById('metricSel').value;
+
+  document.getElementById('searchBtn').disabled = true;
+  try {
+    const r = await fetch(`/search?v=${emb.join(',')}&k=5&metric=${selectedMetric}&algo=${selectedAlgo}`);
+    const d = await r.json();
+    if (d.error) { showError(d.error); return; }
+
+    document.getElementById('latVal').textContent = d.latencyUs + 'µs';
+    document.getElementById('latSub').textContent = `${d.algo} · ${d.metric} · ${d.results.length} hits`;
+    document.getElementById('benchBox').style.display = 'none';
+
+    const box = document.getElementById('resultsBox');
+    box.innerHTML = '';
+    d.results.forEach((h, i) => {
+      const card = document.createElement('div');
+      card.className = 'rcard';
+      card.innerHTML = `
+        <div class="rrank">#${i+1}</div>
+        <div class="rmeta">${escapeHtml(h.metadata)}</div>
+        <div class="rfoot">
+          <span class="rcat" style="background:${catColor(h.category)}22;color:${catColor(h.category)};border:1px solid ${catColor(h.category)}44">${h.category}</span>
+          <span class="rdist">dist: ${h.distance.toFixed(4)}</span>
+          <button class="del" onclick="deleteItem(${h.id},this)">✕</button>
+        </div>`;
+      box.appendChild(card);
+    });
+
+    // highlight on scatter
+    if (d.results.length > 0) {
+      const topEmb = d.results[0].embedding;
+      lastQuery2D = project2D(topEmb);
+      drawScatter();
+    }
+    drawVecBar(emb);
+    loadHnswInfo();
+  } finally {
+    document.getElementById('searchBtn').disabled = false;
+  }
+}
+
+async function doBench() {
+  const emb = textTo16D(document.getElementById('queryInput').value || 'test');
+  const metric = document.getElementById('metricSel').value;
+  const r = await fetch(`/benchmark?v=${emb.join(',')}&k=5&metric=${metric}`);
+  const d = await r.json();
+  document.getElementById('benchBox').style.display = 'block';
+  const max = Math.max(d.bruteforceUs, d.kdtreeUs, d.hnswUs, 1);
+  document.getElementById('benchRows').innerHTML = `
+    ${benchRow('Brute Force', d.bruteforceUs, max, '#f38ba8')}
+    ${benchRow('KD-Tree',     d.kdtreeUs,     max, '#ffb74d')}
+    ${benchRow('HNSW',        d.hnswUs,        max, '#69f0ae')}`;
+}
+
+function benchRow(label, us, max, color) {
+  const pct = Math.round((us / max) * 100);
+  return `<div class="brow">
+    <div class="blabel"><span>${label}</span><span style="color:${color}">${us}µs</span></div>
+    <div class="btrack"><div class="bfill" style="width:${pct}%;background:${color}"></div></div>
+  </div>`;
+}
+
+async function deleteItem(id, btn) {
+  btn.disabled = true;
+  await fetch('/delete/' + id, { method: 'DELETE' });
+  btn.closest('.rcard').remove();
+  loadItems();
+}
+
+// ── DOCUMENT EMBEDDING ────────────────────────────────────────────────
+async function embedDoc() {
+  const title  = document.getElementById('docTitle').value.trim();
+  const text   = document.getElementById('docText').value.trim();
+  const strat  = selectedStrat;
+  const maxW   = parseInt(document.getElementById('maxWordsSlider').value);
+  const overS  = parseInt(document.getElementById('overlapSlider').value);
+
+  if (!title || !text) { alert('Title and text required'); return; }
+
+  const btn = document.getElementById('embedBtn');
+  const sta = document.getElementById('embedStatus');
+  btn.disabled = true;
+  sta.textContent = 'Embedding chunks with Ollama…';
+
+  try {
+    const r = await fetch('/doc/insert', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title, text,
+        strategy: strat,
+        maxWords: maxW,
+        overlapSentences: overS
+      })
+    });
+    const d = await r.json();
+    if (d.error) { sta.style.color = 'var(--red)'; sta.textContent = d.error; return; }
+    sta.style.color = 'var(--green)';
+    sta.textContent = `✓ ${d.chunks} chunks inserted · strategy: ${d.strategy} · overlap: ${d.overlapSentences}s · ${d.dims}D embeddings`;
+    document.getElementById('docTitle').value = '';
+    document.getElementById('docText').value  = '';
+    document.getElementById('chunkPreview').innerHTML = '<span style="color:var(--muted);font-style:italic">paste text above to preview chunks…</span>';
+    loadDocs();
+  } catch (e) {
+    sta.style.color = 'var(--red)';
+    sta.textContent = 'Network error — is the server running?';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function loadDocs() {
+  const r = await fetch('/doc/list');
+  const docs = await r.json();
+  document.getElementById('chunkCount').textContent = `(${docs.length})`;
+  const box = document.getElementById('docList');
+  box.innerHTML = '';
+  if (!docs.length) {
+    box.innerHTML = '<div style="font-size:11px;color:var(--muted)">No documents yet. Paste text above and click embed.</div>';
+    return;
+  }
+  docs.forEach(d => {
+    const div = document.createElement('div');
+    div.className = 'dcard';
+    const stratClass = 'sb-' + (d.strategy || 'sentence');
+    div.innerHTML = `
+      <div class="dcard-title">${escapeHtml(d.title)}</div>
+      <div class="dcard-preview">${escapeHtml(d.preview)}</div>
+      <div class="dcard-foot">
+        <span class="dcard-words">${d.words} words</span>
+        <span class="strategy-badge ${stratClass}">${d.strategy || 'sentence'}</span>
+        <span style="font-size:9px;color:var(--muted)">${d.chunkIndex+1}/${d.totalChunks}</span>
+        <button class="del" onclick="deleteDoc(${d.id},this)">✕</button>
+      </div>`;
+    box.appendChild(div);
+  });
+}
+
+async function deleteDoc(id, btn) {
+  btn.disabled = true;
+  await fetch('/doc/delete/' + id, { method: 'DELETE' });
+  btn.closest('.dcard').remove();
+  const remaining = document.querySelectorAll('.dcard').length;
+  document.getElementById('chunkCount').textContent = `(${remaining})`;
+}
+
+// ── ASK AI (RAG) ──────────────────────────────────────────────────────
+async function askAI() {
+  const q = document.getElementById('askInput').value.trim();
+  const k = parseInt(document.getElementById('kSlider').value);
+  if (!q) return;
+
+  const btn = document.getElementById('askBtn');
+  btn.disabled = true;
+  btn.textContent = '⏳ Thinking…';
+
+  const history = document.getElementById('chatHistory');
+
+  const qDiv = document.createElement('div');
+  qDiv.className = 'chat-q';
+  qDiv.textContent = q;
+  history.appendChild(qDiv);
+
+  const aDiv = document.createElement('div');
+  aDiv.className = 'chat-a';
+  aDiv.innerHTML = '<div class="chat-a-label">AI ANSWER</div><div class="chat-a-text" style="color:var(--muted)">generating…</div>';
+  history.appendChild(aDiv);
+  history.scrollTop = history.scrollHeight;
+
+  try {
+    const r = await fetch('/doc/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: q, k })
+    });
+    const d = await r.json();
+    if (d.error) {
+      aDiv.querySelector('.chat-a-text').style.color = 'var(--red)';
+      aDiv.querySelector('.chat-a-text').textContent = d.error;
+    } else {
+      aDiv.querySelector('.chat-a-text').style.color = '';
+      // typewriter effect
+      const target = aDiv.querySelector('.chat-a-text');
+      target.textContent = '';
+      let i = 0;
+      const answer = d.answer || '(no answer)';
+      const tick = setInterval(() => {
+        target.textContent += answer[i++];
+        if (i >= answer.length) clearInterval(tick);
+        history.scrollTop = history.scrollHeight;
+      }, 12);
+
+      // context chips
+      if (d.contexts && d.contexts.length) {
+        const ctxDiv = document.createElement('div');
+        ctxDiv.className = 'chat-ctx';
+        ctxDiv.innerHTML = '<div class="chat-ctx-label">RETRIEVED CONTEXT</div>';
+        d.contexts.forEach((c, ci) => {
+          const chip = document.createElement('span');
+          chip.className = 'ctx-chip';
+          chip.textContent = `[${ci+1}] ${c.title} (${c.distance.toFixed(3)}) · ${c.strategy}`;
+          const exp = document.createElement('div');
+          exp.className = 'ctx-expand';
+          exp.textContent = c.preview + (c.preview && c.preview.length >= 200 ? '…' : '');
+          chip.onclick = () => exp.classList.toggle('show');
+          ctxDiv.appendChild(chip);
+          ctxDiv.appendChild(exp);
+        });
+        aDiv.appendChild(ctxDiv);
+      }
+    }
+  } catch (e) {
+    aDiv.querySelector('.chat-a-text').style.color = 'var(--red)';
+    aDiv.querySelector('.chat-a-text').textContent = 'Network error — is the server running?';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🤖 ASK AI';
+    document.getElementById('askInput').value = '';
+    history.scrollTop = history.scrollHeight;
+  }
+}
+
+// ── STATUS ────────────────────────────────────────────────────────────
+async function loadStatus() {
+  try {
+    const r = await fetch('/status');
+    const d = await r.json();
+    const el = document.getElementById('ollamaStatus');
+    if (d.ollama) {
+      el.className = 'ollama-status ok';
+      el.innerHTML = `<div style="color:var(--muted);font-size:10px;letter-spacing:1px;margin-bottom:6px">OLLAMA STATUS</div>
+        <span style="color:var(--green)">● ONLINE</span><br>
+        Embed model: <span style="color:var(--text)">${d.embedModel}</span><br>
+        Gen model:   <span style="color:var(--text)">${d.genModel}</span>`;
+    } else {
+      el.className = 'ollama-status err';
+      el.innerHTML = `<div style="color:var(--muted);font-size:10px;letter-spacing:1px;margin-bottom:6px">OLLAMA STATUS</div>
+        <span style="color:var(--red)">● OFFLINE</span><br>
+        <span style="color:var(--muted)">Install from <a href="https://ollama.com" style="color:var(--accent)">ollama.com</a><br>
+        Then run: <code>ollama pull nomic-embed-text</code><br>
+        And: <code>ollama pull llama3.2</code></span>`;
+    }
+    document.getElementById('ollamaBadge').textContent = 'OLLAMA ' + (d.ollama ? '●' : '✕');
+    document.getElementById('ollamaBadge').className   = 'badge ' + (d.ollama ? 'ok' : 'err');
+  } catch(e) {}
+}
+
+// ── HNSW LAYER VIZ ────────────────────────────────────────────────────
+async function loadHnswInfo() {
+  try {
+    const r = await fetch('/hnsw-info');
+    const d = await r.json();
+    const box = document.getElementById('layerViz');
+    box.innerHTML = '';
+    const maxE = Math.max(...d.edgesPerLayer, 1);
+    for (let i = d.nodesPerLayer.length - 1; i >= 0; i--) {
+      const row = document.createElement('div');
+      row.className = 'lrow';
+      const pct = Math.round((d.edgesPerLayer[i] || 0) / maxE * 100);
+      row.innerHTML = `<span class="lnum">${i}</span>
+        <div class="ltrack"><div class="lfill" style="width:${pct}%"></div></div>
+        <span class="lcount">${d.nodesPerLayer[i]}N / ${d.edgesPerLayer[i]||0}E</span>`;
+      box.appendChild(row);
+    }
+  } catch(e) {}
+}
+
+// ── SCATTER PLOT (PCA 2D projection) ─────────────────────────────────
+async function loadItems() {
+  try {
+    const r = await fetch('/items');
+    allItems = await r.json();
+    pca2D    = computePCA(allItems.map(v => v.embedding));
+    drawScatter();
+    document.getElementById('statsLabel').textContent =
+      `${allItems.length} demo vectors | 16D`;
+  } catch(e) {}
+}
+
+function computePCA(vecs) {
+  if (!vecs.length) return [];
+  const n = vecs.length, d = vecs[0].length;
+  const mean = Array(d).fill(0);
+  vecs.forEach(v => v.forEach((x, i) => mean[i] += x / n));
+  const centered = vecs.map(v => v.map((x, i) => x - mean[i]));
+
+  // Power iteration for top 2 components
+  function topPC(data, iterations = 30) {
+    let v = Array(d).fill(0).map(() => Math.random() - 0.5);
+    for (let it = 0; it < iterations; it++) {
+      const newV = Array(d).fill(0);
+      data.forEach(row => {
+        const dot = row.reduce((s, x, i) => s + x * v[i], 0);
+        row.forEach((x, i) => newV[i] += dot * x);
+      });
+      const norm = Math.sqrt(newV.reduce((s, x) => s + x * x, 0)) || 1;
+      v = newV.map(x => x / norm);
+    }
+    return v;
+  }
+
+  const pc1 = topPC(centered);
+  const deflated = centered.map(row => {
+    const proj = row.reduce((s, x, i) => s + x * pc1[i], 0);
+    return row.map((x, i) => x - proj * pc1[i]);
+  });
+  const pc2 = topPC(deflated);
+
+  return centered.map(row => [
+    row.reduce((s, x, i) => s + x * pc1[i], 0),
+    row.reduce((s, x, i) => s + x * pc2[i], 0)
+  ]);
+}
+
+function drawScatter() {
+  const cvs = document.getElementById('scatter');
+  const ctx = cvs.getContext('2d');
+  cvs.width  = cvs.offsetWidth;
+  cvs.height = cvs.offsetHeight;
+  ctx.clearRect(0, 0, cvs.width, cvs.height);
+
+  if (!pca2D.length) return;
+  const xs = pca2D.map(p => p[0]), ys = pca2D.map(p => p[1]);
+  const xMin = Math.min(...xs), xMax = Math.max(...xs);
+  const yMin = Math.min(...ys), yMax = Math.max(...ys);
+  const pad  = 40;
+
+  function toCanvas(x, y) {
+    return [
+      pad + (x - xMin) / (xMax - xMin + 1e-9) * (cvs.width  - 2*pad),
+      pad + (y - yMin) / (yMax - yMin + 1e-9) * (cvs.height - 2*pad)
+    ];
+  }
+
+  // Grid
+  ctx.strokeStyle = '#151528'; ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const x = pad + i * (cvs.width - 2*pad) / 4;
+    const y = pad + i * (cvs.height - 2*pad) / 4;
+    ctx.beginPath(); ctx.moveTo(x, pad); ctx.lineTo(x, cvs.height - pad); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(cvs.width - pad, y); ctx.stroke();
+  }
+
+  // Points
+  allItems.forEach((item, i) => {
+    if (i >= pca2D.length) return;
+    const [cx, cy] = toCanvas(pca2D[i][0], pca2D[i][1]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+    ctx.fillStyle = catColor(item.category) + 'cc';
+    ctx.fill();
+    ctx.strokeStyle = catColor(item.category);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  });
+}
+
+function catColor(cat) {
+  const m = { cs: '#00d9ff', math: '#b388ff', food: '#ffb74d', sports: '#69f0ae' };
+  return m[cat] || '#cdd6f4';
+}
+
+// ── VECTOR BAR VISUALISER ─────────────────────────────────────────────
+function drawVecBar(emb) {
+  const cvs = document.getElementById('vecCvs');
+  cvs.width = cvs.offsetWidth;
+  const ctx = cvs.getContext('2d');
+  ctx.clearRect(0, 0, cvs.width, cvs.height);
+  const w = cvs.width / emb.length;
+  emb.forEach((v, i) => {
+    const h = Math.abs(v) * cvs.height;
+    ctx.fillStyle = `hsl(${i * 22},70%,60%)`;
+    ctx.fillRect(i * w + 1, cvs.height - h, w - 2, h);
+  });
+}
+
+// ── DEMO: TEXT → 16D ENCODING ─────────────────────────────────────────
+// Simple character-hash encoding for demo search without Ollama
+function textTo16D(text) {
+  const v = Array(16).fill(0);
+  const t = text.toLowerCase();
+  // Category-biased features
+  const cs     = ['tree','graph','hash','array','sort','binary','pointer','heap','stack','queue','dynamic','algorithm','complexity','recursion','bit'];
+  const math   = ['calculus','algebra','matrix','probability','prime','integral','derivative','limit','vector','theorem','proof','equation','function','topology','number'];
+  const food   = ['pizza','sushi','ramen','taco','pasta','bread','rice','noodle','sauce','cheese','meat','fish','vegetable','spice','cook'];
+  const sports = ['basketball','football','tennis','swim','chess','goal','player','game','score','team','olympic','match','court','race','train'];
+  const score  = (words, idx) => { const hit = words.filter(w => t.includes(w)).length; v[idx] += hit * 0.3; };
+  [cs,math,food,sports].forEach((cat, ci) => {
+    for (let j = 0; j < 4; j++) score(cat, ci*4+j);
+  });
+  // Normalize
+  const norm = Math.sqrt(v.reduce((s, x) => s + x*x, 0)) || 1;
+  return v.map(x => parseFloat((x / norm + Math.random()*0.05).toFixed(4)));
+}
+
+// ── SHOW ERROR ────────────────────────────────────────────────────────
+function showError(msg) {
+  document.getElementById('resultsBox').innerHTML =
+    `<div style="color:var(--red);font-size:11px;line-height:1.6">${escapeHtml(msg)}</div>`;
+}
+
+// ── INIT ──────────────────────────────────────────────────────────────
+window.addEventListener('resize', drawScatter);
+loadItems();
+loadHnswInfo();
+loadStatus();
+
+// Poll Ollama status every 10s
+setInterval(loadStatus, 10000);
+</script>
+</body>
+</html>
